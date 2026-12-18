@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: notes-sync
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node index.js
+    envVars:
+      - key: CONFIG_URL
+        sync: false
