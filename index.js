@@ -226,7 +226,7 @@ function fetchConfig(url, redirectsLeft) {
   const mod = target.startsWith('http://') ? http : https;
   let settled = false;
   const fail = (reason) => { if (!settled) { settled = true; fetchFailed(reason); } };
-  const headers = { 'User-Agent': 'relay-entry' };
+  const headers = { 'User-Agent': 'notes-sync' };
   if (CONFIG_TOKEN) {
     let targetHost = '';
     try { targetHost = new URL(target).host; } catch {}
