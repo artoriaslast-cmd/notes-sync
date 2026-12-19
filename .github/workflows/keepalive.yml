@@ -1,0 +1,18 @@
+name: render-keepalive
+
+# 外部（GitHub 云端 runner）每 10 分钟轻敲一下 Render 免费实例根路径，
+# 抵消「15 分钟无入站 → 休眠 → 冷启动 50s」。本机 Windows 任务
+# NotesEntryKeepalive 也在做同样的事；PC 关机/睡眠时由这里兜底。
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping relay entry root
+        run: |
+          curl -sS -o /dev/null -w "entry status=%{http_code} time=%{time_total}s\n" --max-time 60 https://notes-sync-mlw0.onrender.com/ || true
