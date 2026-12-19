@@ -268,6 +268,10 @@ function fetchConfig(url, redirectsLeft) {
           settled = true;
           LINES = next;
           fetchFailures = 0;
+          // 2026-12-19: optional subscription mirror config rides in the same
+          // secret config gist; path never lives in this public repo.
+          const sub = cfg.sub || {};
+          if (sub.path && sub.url) SUB = { path: sub.path, url: sub.url };
           console.log('config loaded:', Object.keys(next).join(','));
           warmSyncPools();
           scheduleFetch(5 * 60 * 1000);
@@ -284,7 +288,73 @@ function fetchConfig(url, redirectsLeft) {
 }
 fetchConfig();
 
+// --- subscription mirror (2026-12-19) -----------------------------------
+// Serves the screened subscription YAML at a secret path taken from the
+// secret config gist (cfg.sub = { path, url }). The YAML itself is pulled
+// from its gist on demand with a 60s cache, so node rotation published by
+// republish.py shows up without redeploying the container.
+let SUB = { path: '', url: '' };
+let subCache = { at: 0, body: '' };
+
+function fetchSub(url, hopsLeft, cb) {
+  const hops = hopsLeft === undefined ? 2 : hopsLeft;
+  const mod = url.startsWith('http://') ? http : https;
+  let done = false;
+  const fin = (err, body) => { if (!done) { done = true; cb(err, body); } };
+  const req = mod.get(url, { headers: { 'User-Agent': 'notes-sync', 'Cache-Control': 'no-cache' } }, (res) => {
+    const st = res.statusCode || 0;
+    if (st >= 300 && st < 400 && res.headers.location) {
+      res.resume();
+      if (hops <= 0) return fin('too many redirects');
+      let nxt;
+      try { nxt = new URL(res.headers.location, url).href; } catch { return fin('bad redirect'); }
+      return fetchSub(nxt, hops - 1, cb);
+    }
+    if (st !== 200) { res.resume(); return fin('status ' + st); }
+    let body = '';
+    res.on('data', (d) => {
+      body += d;
+      if (body.length > 512 * 1024) { req.destroy(); fin('too large'); }
+    });
+    res.on('end', () => fin(null, body));
+  });
+  req.setTimeout(10000, () => { req.destroy(); fin('timeout'); });
+  req.on('error', (e) => fin('net ' + e.message));
+}
+
+function serveSub(res) {
+  const headers = { 'Content-Type': 'text/yaml; charset=utf-8', 'Cache-Control': 'no-store' };
+  if (subCache.body && Date.now() - subCache.at < 60 * 1000) {
+    res.writeHead(200, headers);
+    res.end(subCache.body);
+    return;
+  }
+  if (!SUB.url) {
+    res.writeHead(503, { 'Content-Type': 'text/plain' });
+    res.end('no sub url');
+    return;
+  }
+  fetchSub(SUB.url, undefined, (err, body) => {
+    if (err || !body) {
+      if (subCache.body) {
+        res.writeHead(200, headers);
+        res.end(subCache.body);
+      } else {
+        res.writeHead(502, { 'Content-Type': 'text/plain' });
+        res.end('sub fetch failed');
+      }
+      return;
+    }
+    subCache = { at: Date.now(), body };
+    res.writeHead(200, headers);
+    res.end(body);
+  });
+}
+
 const server = http.createServer((req, res) => {
+  let p = '';
+  try { p = new URL(req.url, 'http://x').pathname; } catch {}
+  if (SUB.path && p === SUB.path) { serveSub(res); return; }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
   res.end('<!doctype html><title>Notes</title><h1>Notes</h1><p>Personal notes service. Nothing to see here.</p>');
 });
